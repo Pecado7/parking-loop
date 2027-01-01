@@ -2,7 +2,7 @@ const canvas=document.querySelector('canvas'),g=canvas.getContext('2d')
 g.scale(2,2)
 const white='#fff',ink='#263458',images={},src=f=>window.inlineAssets?.[f]||f
 const colors=['#737796','#ff3036','#ffcf00','#14e4db','#67c6ff','#44ec19','#aa5529','#008e60','#ff47b4','#ff8400','#353448','#9942fe','#ff94a0','#d5d9e2','#ccab75','#1664ff']
-for(let n of ['cars','Grass_Left','Grass_Right','booster-circle','Booster_Hammer','Extra_Track_limit_booster','gameplay-booster-icon-shuffle-medium-white','gameplay-ui-settings-icon-white','Road_Top_Corner','RoadMiddleDashes']){
+for(let n of ['hidden_car_back','hidden_car_front','questionmark','lock_0','garage_panel_step','ice_05_01','curtain','cars','Grass_Left','Grass_Right','booster-circle','Booster_Hammer','Extra_Track_limit_booster','gameplay-booster-icon-shuffle-medium-white','gameplay-ui-settings-icon-white','Road_Top_Corner','RoadMiddleDashes']){
  let img=images[n]=new Image();img.src=src(n+'.png')
 }
 const ready=n=>images[n].complete&&images[n].naturalWidth
@@ -40,6 +40,8 @@ function car(x,y,u,a,k,hidden=false){
  let c=hidden?0:u.c
  g.save();g.translate(x,y);g.rotate(a);g.scale(k,k)
  box(-22,-23,46,54,12,'#10123055')
+ if(hidden&&ready('hidden_car_back')){g.rotate(-a);sprite(a?'hidden_car_front':'hidden_car_back',-25,-27,50,54);sprite('questionmark',-6,-11,12,22);g.restore();return}
+ if(u.lock&&ready('lock_0')){sprite('lock_0',-19,-21,38,42);g.restore();return}
  if(ready('cars'))g.drawImage(images.cars,c%4*120,Math.floor(c/4)*128,120,128,-25,-27,50,54)
  else box(-22,-24,44,48,10,colors[c])
  g.rotate(-a)
@@ -49,7 +51,7 @@ function car(x,y,u,a,k,hidden=false){
  g.restore()
 }
 const gap=()=>Math.min(70,294/s.q.length),qx=i=>210+(i-(s.q.length-1)/2)*gap()
-const width=()=>232/s.N,height=()=>Math.min(294/s.K,width()*1.22,74)
+const width=()=>232/s.cols,rowY=i=>s.cross&&i>=s.cols?321:145,rowH=()=>s.cross?118:294,height=()=>Math.min(rowH()/s.K,width()*1.22,74)
 function yard(){
  box(0,0,420,800,0,grad(0,0,0,800,'#7b88b6','#8d9cc9','#7483b4'))
  let margin=210-s.q.length*gap()/2-9
@@ -65,12 +67,17 @@ function yard(){
  g.setLineDash([14,18]);box(51,104,318,376,54,null,'#dfe6ff66',3);g.setLineDash([])
  box(80,133,260,320,28,'#3b4563','#727da4',2)
  box(85,138,250,308,24,grad(0,137,0,446,'#353e5c','#4f5b7f'))
+ if(s.cross){
+  box(50,265,320,54,0,'#596387')
+  g.setLineDash([14,18]);g.beginPath();g.moveTo(52,292);g.lineTo(368,292);g.lineWidth=2;g.strokeStyle='#dfe6ff66';g.stroke();g.setLineDash([])
+ }
  for(let i=0;i<s.N;i++){
-  let x=laneX(s,i),w=width(),m=s.meta[i]
-  box(x-w/2+1,145,w-2,294,9,'#232f5055','#e6edff66',1.5)
-  for(let j=0;j<s.K;j++)box(x-w/2+5,145+(j+.5)*height()-1,w-10,2,1,'#ffffff38')
-  label('▼',x,139,10,m.lock?colors[m.lock]:'#cdd4ed')
-  if(m.extra.length)label('+'+m.extra.length,x,446,13,white,3)
+  let x=laneX(s,i),w=width(),m=s.meta[i],y=rowY(i)
+  box(x-w/2+1,y,w-2,rowH(),9,m.laneColor?colors[m.laneColor]+'88':'#232f5055',colors[m.laneColor]||'#e6edff66',1.5)
+  for(let j=0;j<s.K;j++)box(x-w/2+5,y+(j+.5)*height()-1,w-10,2,1,'#ffffff38')
+  if(m.obs.includes(1))box(x-w/2+3,y-4,w-6,5,2,'#ffab26')
+  label('▼',x,y-6,10,m.lock?colors[m.lock]:'#cdd4ed')
+  if(m.extra.length)label('+'+m.extra.length,x,y+rowH()+7,13,white,3)
  }
  for(let i=0;i<s.q.length;i++){
   let x=qx(i),w=gap()-6
@@ -80,7 +87,7 @@ function yard(){
 }
 function fx(type,i,c){
  effects.push({type,i,c,time:clock})
- sound(type==='clear'?'lane-match':'UnitToTilePlacementStartSound')
+ sound(type==='clear'?'lane-match':type==='hit'?'BoxBreak':'UnitToTilePlacementStartSound')
 }
 function draw(){
  yard()
@@ -90,25 +97,32 @@ function draw(){
  let h=height(),w=width(),k=Math.min(h/53,w/48,1.38)
  effects=effects.filter(e=>clock-e.time<.6)
  for(let i=0;i<s.N;i++){
-  let x=laneX(s,i),a=s.lanes[i],m=s.meta[i]
+  let x=laneX(s,i),a=s.lanes[i],m=s.meta[i],top=rowY(i),mid=top+rowH()/2
   let enter=effects.findLast(e=>e.i===i&&e.type==='in')
   let t=enter?Math.max(0,1-(clock-enter.time)/.16):0
   a.forEach((u,j)=>{
-   let y=145+(j+.5)*h
-   car(x,j===0?y-(y-104)*t:y-h*t,u,j===0?PI*(1-t/2):PI,k,j>0&&(u.h||u.box||m.obs.includes(2)))
+   let y=top+(j+.5)*h
+   car(x,j===0?y-(y-(top===145?104:292))*t:y-h*t,u,j===0?PI*(1-t/2):PI,k,j>0&&(u.h||u.box))
   })
   if(!available(s,i)){
-   box(x-w/2+2,146,w-4,290,10,m.ice?'#73dcffaa':'#202338a6',m.lock?colors[m.lock]:white,2)
-   if(m.lock)car(x,282,{c:m.lock},0,Math.min(k,.8))
-   label(m.ice?'❄'+m.ice:m.cover?'×'+m.cover:'🔒',x,m.lock?314:286,17,white,3)
+   box(x-w/2+2,top+1,w-4,rowH()-2,9,m.ice?'#73dcffaa':'#252d4d',colors[m.lock]||white,2)
+   if(m.lock){
+    for(let p=0;p<14;p++)sprite('garage_panel_step',x-w/2+4,top+4+p*(rowH()-8)/14,w-8,(rowH()-8)/14+1)
+    box(x-w/2+3,top+2,w-6,rowH()-4,7,'#503ca099')
+    car(x,mid-9,{c:m.lock},0,Math.min(k,.85))
+    sprite('lock_0',x-9,mid+14,18,21)
+   }else{
+    if(m.ice||m.cover)sprite(m.ice?'ice_05_01':'curtain',x-w/2+2,top,w-4,rowH())
+    label(m.closed?'✕':m.ice?'❄'+m.ice:'×'+m.cover,x,mid,17,colors[m.color]||white,3)
+   }
   }
-  if(aim&&a.length)box(x-w/2+1,145,w-2,294,10,'#ffdc3c26','#ffe554',3)
+  if(aim&&a.length&&available(s,i))box(x-w/2+1,top,w-2,rowH(),10,'#ffdc3c26','#ffe554',3)
  }
  for(let e of effects)if(e.type==='clear'){
   let p=(clock-e.time)/.6,x=laneX(s,e.i)
   g.globalAlpha=1-p
-  box(x-w/2+2,145,w-4,294,12,colors[e.c])
-  for(let b=0;b<25;b++)label('✦',x+Math.sin(b*13)*p*65,155+b*11-p*26,18,white)
+  box(x-w/2+2,rowY(e.i),w-4,rowH(),12,colors[e.c])
+  for(let b=0;b<25;b++)label('✦',x+Math.sin(b*13)*p*65,rowY(e.i)+10+b*rowH()/26-p*26,18,white)
   g.globalAlpha=1
  }
  let coords=new Map()
@@ -125,13 +139,13 @@ function draw(){
   if(s.q[i].length>3)label('+'+(s.q[i].length-3),x,705,14,white,3)
  }
  for(let r of s.road){
-  let [x,y,a]=path(Math.max(0,r.d))
+  let [x,y,a]=roadPosition(r)
   if(r.col!=null&&r.d<48){
    let p=Math.min(1,(48-r.d)/85)
    x+=(qx(r.col)-x)*p;y+=p*74;a=-(1-p)*PI/2
   }else if(r.exit!=null&&r.age<.21){
    let p=r.age/.21
-   x=laneX(s,r.exit)*(1-p)+x*p;y=(145+(s.K-.5)*h)*(1-p)+y*p;a=PI+p*PI/2
+   x=laneX(s,r.exit)*(1-p)+x*p;y=(rowY(r.exit)+(r.exitCell+.5)*h)*(1-p)+y*p;a=PI+p*PI/2*(r.middle?-1:1)
   }
   car(x,y,r,a,.90)
  }
@@ -208,7 +222,8 @@ function tap(x,y){
   else if(x<310)aim=!aim
   else{historyList.push(old);shuffle(s);sound('BoxBreak');notice('Очередь перемешана')}
  }else if(aim){
-  let i=Math.floor((x-94)/width())
+  let i=Math.floor((x-94)/width())+(s.cross&&y>292?s.cols:0)
+  if(x<94||x>=326)return
   if(y>131&&y<453&&hammer(s,i,fx)){historyList.push(old);aim=false}
   else aim=false
  }else if(y>525){

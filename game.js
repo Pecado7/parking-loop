@@ -9,10 +9,11 @@ const ids=[...byId.keys()].sort((a,b)=>a-b)
 function level(id,variant=0){
  if(!byId.has(id))id=ids.find(i=>i>=id)||1
  const l=byId.get(id)[variant]||byId.get(id)[0],K=l.pf.cp
- const slots=l.pf.sd.slice().sort((a,b)=>(a.p?.x||0)-(b.p?.x||0))
+ const slots=l.pf.sd.slice().sort((a,b)=>(b.p?.y||0)-(a.p?.y||0)||(a.p?.x||0)-(b.p?.x||0))
  const row=a=>(a.se||[]).slice(0,K).reverse().map(e=>({c:e.c,h:e.h,key:e.k,box:e.bx,cover:e.coc}))
  const lanes=slots.map(row)
  const meta=slots.map(a=>({lock:a.t?a.lc:0,ice:a.ic||0,obs:a.sot||[],extra:(a.elv||[]).map(row),cover:a.cd?.v||0,color:a.cd?.coc}))
+ meta.forEach((m,i)=>{if(m.obs.includes(2))m.laneColor=lanes[i][0]?.c})
  const q=Array.from({length:Math.max(l.ui.c.length,...l.ui.u.map(u=>(u.p?.x||0)+1))},()=>[])
  for(let u of l.ui.u){
   const x=u.p?.x||0,y=u.p?.y||0
@@ -21,6 +22,7 @@ function level(id,variant=0){
  }
  for(let a of q)a.sort((a,b)=>b.y-a.y)
  let s={id,variant,K,N:lanes.length,lanes,q,meta,road:[],limit:l.pf.tl||5,done:0,hard:l.ld||0,released:[],time:0}
+ s.cross=!!l.pf.ic;s.cols=s.cross?s.N/2:s.N
  s.total=remaining(s);return s
 }
 function remaining(s){return s.road.length+s.q.flat().length+s.lanes.flat().length+s.meta.reduce((n,m)=>n+m.extra.flat().length,0)}
@@ -37,22 +39,81 @@ function path(d){
  }
  return [x,y,a+PI/2]
 }
-const laneX=(s,i)=>210+(i-(s.N-1)/2)*232/s.N
+const laneX=(s,i)=>210+(i%s.cols-(s.cols-1)/2)*232/s.cols
+const middleStart=105+B+134,middleEnd=middleStart+318
+function roadPosition(r){
+ if(r.middle&&r.d>=middleStart&&r.d<middleEnd)return [51+r.d-middleStart,292,PI/2]
+ return path(Math.max(0,r.d))
+}
+function exitLane(s,i,r){
+ r.exitCell=Math.min(s.K-1,s.lanes[i].length)
+ r.exit=i;r.age=0;r.col=null;r.middle=s.cross&&i<s.cols
+ r.d=r.middle?middleStart+laneX(s,i)-51:L+210-laneX(s,i)
+}
 
 function available(s,i){
  const m=s.meta[i]
- return !m.ice&&!m.lock&&!m.cover&&!m.obs.includes(1)
+ return !m.ice&&!m.lock&&!m.cover&&!m.closed
 }
 function target(s,c){
- let match=s.lanes.findIndex((a,i)=>available(s,i)&&a[0]?.c===c)
+ const match=s.lanes.findIndex((a,i)=>available(s,i)&&a[0]?.c===c)
  if(match>=0)return match
- return s.lanes.findIndex((a,i)=>!a.length&&available(s,i))
+ const reserved=s.meta.some(m=>!m.closed&&m.laneColor===c)
+ return s.lanes.findIndex((a,i)=>!a.length&&available(s,i)&&(reserved?s.meta[i].laneColor===c:!s.meta[i].laneColor))
+}
+// Opening a garage can expose a colour that already owns an open row.
+// Count cars still in play against all rows that would need that colour.
+function resolveGate(s,i){
+ const row=s.lanes[i]
+ if(row.length<2)return
+ const cars=[...s.road,...s.q.flat().filter(u=>!special(u)),...s.lanes.flat(),...s.meta.flatMap(m=>m.extra.flat())]
+ function surplus(c){
+  let gates=1
+  s.lanes.forEach((a,j)=>{if(j!==i&&a[0]?.c===c)gates++})
+  return cars.filter(u=>u.c===c).length-gates*s.K
+ }
+ let best=surplus(row[0].c),swap=0
+ if(best>=0)return
+ for(let j=row.length-1;j>0;j--){
+  if(row[j].c===row[0].c)continue
+  let score=surplus(row[j].c)
+  if(score>best){best=score;swap=j}
+  if(best>=0)break
+ }
+ if(swap)[row[0].c,row[swap].c]=[row[swap].c,row[0].c]
+}
+function autoResolve(s){
+ if(s.q.some(q=>q.length)||s.road.length>=s.limit||s.road.some(r=>target(s,r.c)>=0))return
+ const board=JSON.stringify([s.lanes.map(a=>a.map(u=>u.c)),s.road.map(r=>r.c).sort(),s.meta.map(m=>m.extra.length)])
+ if(s.released.includes(board))return
+ let drain=-1,source=-1
+ for(let i=0;i<s.N;i++){
+  const a=s.lanes[i]
+  if(!a.length||!available(s,i))continue
+  const c=a.at(-1).c
+  const dest=target(s,c)
+  if(dest>=0&&dest!==i){source=i;break}
+  if(drain<0&&(a.some(u=>u.c!==a[0].c)||(a.length===1&&s.road.length)))drain=i
+ }
+ if(source<0)source=drain
+ if(source<0)return
+ s.released.push(board)
+ eject(s,source)
+}
+function eject(s,i){
+ const u=s.lanes[i].pop()
+ if(u.key)key(s)
+ let r={c:u.c}
+ exitLane(s,i,r)
+ s.road.push(r)
 }
 function unlock(s,c){
- for(let m of s.meta){
+ for(let [i,m] of s.meta.entries()){
+  const wasOpen=available(s,i)
   if(m.lock===c)m.lock=0
   if(m.color===c)m.cover=Math.max(0,m.cover-1)
   m.ice=Math.max(0,m.ice-1)
+  if(!wasOpen&&available(s,i))resolveGate(s,i)
  }
  for(let u of s.q.flat())u.ice=Math.max(0,u.ice-1)
 }
@@ -64,27 +125,15 @@ function clear(s,i,fx){
  let a=s.lanes[i],c=a[0]?.c
  if(!a.length)return
  for(let u of a)if(u.key)key(s)
- s.lanes[i]=s.meta[i].extra.shift()||[]
+ const m=s.meta[i]
+ s.lanes[i]=m.extra.shift()||[]
+ if(s.lanes[i].length)resolveGate(s,i)
+ else if(m.obs.includes(1))m.closed=true
  s.done++;unlock(s,c);fx('clear',i,c)
- for(let j of [i-1,i+1])if(s.meta[j])s.meta[j].obs=s.meta[j].obs.filter(x=>x!==1)
 }
 function hammer(s,i,fx=()=>{}){
- if(!s.lanes[i]?.length)return false
- // Pull the other cars of this colour out of the board and queue.
- let c=s.lanes[i][0].c
- for(let j=0;j<s.N;j++){
-  let a=s.lanes[j]
-  for(let u of a)if(u.c===c&&u.key)key(s)
-  s.lanes[j]=a.filter(u=>u.c!==c)
-  let m=s.meta[j]
-  m.extra=m.extra.map(row=>row.filter(u=>u.c!==c)).filter(row=>row.length)
-  if(!s.lanes[j].length)s.lanes[j]=m.extra.shift()||[]
-  if(i===j){m.lock=m.ice=m.cover=0;m.obs=[]}
-  if(Math.abs(i-j)===1)m.obs=m.obs.filter(x=>x!==1)
- }
- s.q=s.q.map(a=>a.filter(u=>u.c!==c||special(u)))
- s.road=s.road.filter(r=>r.c!==c)
- s.done++;unlock(s,c);fx('clear',i,c);return true
+ if(!s.lanes[i]?.length||!available(s,i)||s.road.length>=s.limit||s.lanes[i].some(u=>u.box))return false
+ eject(s,i);fx('hit',i,s.road.at(-1).c);return true
 }
 function special(u){return u.lock||u.group||u.hammer||u.roller||u.bonus}
 function group(s,i){
@@ -110,7 +159,7 @@ function send(s,i,fx=()=>{}){
   let u=s.q[col].shift()
   if(special(u)){
    if(u.hammer||u.roller){
-    let j=s.lanes.findIndex(a=>a.length)
+    let j=s.lanes.findIndex((a,index)=>a.length&&available(s,index))
     if(j>=0)hammer(s,j,fx)
    }else s.limit++
    continue
@@ -127,21 +176,25 @@ function step(s,dt,fx=()=>{}){
   r.age+=dt;r.d+=dt*390
   let i=target(s,r.c)
   if(i>=0){
-   let at=topStart+laneX(s,i)-105
-   if(prev<at&&r.d>=at){
+   const lower=s.cross&&i>=s.cols
+   if(lower&&prev<middleStart&&r.d>=middleStart)r.middle=true
+   let at=lower?middleStart+laneX(s,i)-51:topStart+laneX(s,i)-105
+   if(!!r.middle===lower&&prev<at&&r.d>=at){
     let a=s.lanes[i],c=r.c
     a.unshift({c})
     if(a.length>s.K){
      let out=a.pop()
      if(out.key)key(s)
-     r.c=out.c;r.d=L+210-laneX(s,i);r.col=null;r.age=0;r.exit=i
+     r.c=out.c;exitLane(s,i,r)
     }else s.road.splice(s.road.indexOf(r),1)
     fx('in',i,c)
     if(a.length===s.K&&a.every(t=>t.c===c))clear(s,i,fx)
    }
   }
+  if(r.middle&&r.d>=middleEnd){r.d=L-middleStart+r.d-middleEnd;r.middle=false}
   if(r.d>=L+160)r.d-=L
  }
+ autoResolve(s)
 }
 function shuffle(s){
  let cars=s.q.flat().filter(u=>!special(u))
