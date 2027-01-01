@@ -1,5 +1,5 @@
 'use strict'
-const GAME_VERSION='2.3'
+const GAME_VERSION='2.4'
 const levels=typeof catalog==='undefined'?require('./levels'):catalog
 const byId=new Map()
 for(const l of levels){
@@ -24,14 +24,23 @@ function level(id,variant=0){
  for(let a of q)a.sort((a,b)=>b.y-a.y)
  let s={id,variant,K,N:lanes.length,lanes,q,meta,road:[],limit:l.pf.tl||5,done:0,hard:l.ld||0,released:[],time:0}
  s.cross=!!l.pf.ic;s.cols=s.cross?s.N/2:s.N
+ s.track=makeTrack(s)
  s.total=remaining(s);return s
 }
 function remaining(s){return s.road.length+s.q.flat().length+s.lanes.flat().length+s.meta.reduce((n,m)=>n+m.extra.flat().length,0)}
-const PI=Math.PI,R=54,B=R*PI/2,L=4*B+4*105+2*268,topStart=105+2*B+268
-function path(d){
- d=(d%L+L)%L
- let x=210,y=480,a=PI
- for(let l of [105,B,268,B,210,B,268,B,105]){
+const PI=Math.PI,R=54,B=R*PI/2
+function makeTrack(s){
+ const width=Math.min(53,278/s.cols,Math.max(44,312/s.K))
+ const height=Math.min(46,width*.94,(s.cross?115:292)/s.K)
+ const X=width*s.cols/2+39,Y=height*s.K*(s.cross?1:.5)+(s.cross?72:52)
+ const dx=X-R,dy=Y-R,length=4*(dx+dy+B)
+ const scale=Math.min(1.02,width/46,height/44)
+ return {width,height,X,Y,length,scale,speed:Math.min(370,length/2.85),segments:[dx,B,2*dy,B,2*dx,B,2*dy,B,dx]}
+}
+function path(track,d){
+ d=(d%track.length+track.length)%track.length
+ let x=210,y=292+track.Y,a=PI
+ for(let l of track.segments){
   let t=Math.min(d,l)
   if(l===B){x+=R*(Math.sin(a+t/R)-Math.sin(a));y-=R*(Math.cos(a+t/R)-Math.cos(a));a+=t/R}
   else{x+=t*Math.cos(a);y+=t*Math.sin(a)}
@@ -40,16 +49,57 @@ function path(d){
  }
  return [x,y,a+PI/2]
 }
-const laneX=(s,i)=>210+(i%s.cols-(s.cols-1)/2)*232/s.cols
-const middleStart=105+B+134,middleEnd=middleStart+318
-function roadPosition(r){
- if(r.middle&&r.d>=middleStart&&r.d<middleEnd)return [51+r.d-middleStart,292,PI/2]
- return path(Math.max(0,r.d))
+const laneX=(s,i)=>210+(i%s.cols-(s.cols-1)/2)*s.track.width
+function roadPosition(s,r,travel=0){
+ const {length,X}=s.track
+ let d=r.d+travel
+ if(r.middle){
+  if(d<2*X)return [210-X+d,292,PI/2]
+  d=length*.75+d-2*X
+ }
+ return path(s.track,d)
+}
+function trafficPose(s,r,travel=0,offset=0){
+ const {Y,speed,height}=s.track
+ let [x,y,a]=roadPosition(s,r,travel)
+ const age=r.age+travel/speed
+ if(r.col!=null&&age<.2){
+  const t=1-age/.2
+  const x0=210+(r.col-(s.q.length-1)/2)*Math.min(70,306/s.q.length)
+  x+=(x0-x)*t**4;y+=(565+offset-y)*t;a=-(1-t)*PI/2
+ }else if(r.exit!=null&&age<.18){
+  const p=age/.18
+  const bottom=s.cross?(r.exit<s.cols?260:324+s.K*height):292+s.K*height/2
+  x+=(laneX(s,r.exit)-x)*(1-p)
+  y+=(bottom-height/2-y)*(1-p)
+  a=PI+p*PI/2*(s.cross&&r.exit<s.cols?-1:1)
+ }
+ return [x,y,a]
 }
 function exitLane(s,i,r){
  r.exitCell=s.K-1
- r.exit=i;r.age=0;r.col=null;r.middle=s.cross&&i<s.cols
- r.d=r.middle?middleStart+laneX(s,i)-51:L+210-laneX(s,i)
+ r.exit=i;r.age=0;r.col=null;r.middle=s.cross&&i<s.cols;r.waiting=true
+ r.d=r.middle?s.track.X+laneX(s,i)-210:(s.track.length+210-laneX(s,i))%s.track.length
+}
+// At equal speed, cars on one loop keep their separation indefinitely.
+// At a fork, check both the crossing and the gap at the far junction.
+function canMerge(s,r){
+ const {length,X,scale}=s.track
+ const gap=84*scale
+ for(const other of s.road){
+  if(other===r||other.waiting)continue
+  if(!r.middle&&!other.middle){
+   const diff=Math.abs(other.d-r.d)
+   if(Math.min(diff,length-diff)<gap)return false
+   if(Math.min(diff,length-diff)>260)continue
+  }
+  const until=Math.max(r.middle?2*X-r.d:0,other.middle?2*X-other.d:0)+gap
+  for(let t=0;t<=until;t+=4){
+   const [x,y]=trafficPose(s,r,t),[u,v]=trafficPose(s,other,t)
+   if((x-u)**2+(y-v)**2<(78*scale)**2)return false
+  }
+ }
+ return true
 }
 
 function available(s,i){
@@ -167,21 +217,33 @@ function send(s,i,fx=()=>{}){
    }else s.limit++
    continue
   }
-  let d=Math.min(0,...s.road.map(r=>r.d<55?r.d-58:0))
-  s.road.push({c:u.c,d,col,age:0,from:u.pos,link:u.link})
+  s.road.push({c:u.c,d:0,col,age:0,waiting:true,from:u.pos,link:u.link})
  }
  return true
 }
 function step(s,dt,fx=()=>{}){
+ // Short steps keep the order of merges and parking events at double speed.
+ while(dt>1e-9){
+  const tick=Math.min(dt,1/60)
+  traffic(s,tick,fx)
+  dt-=tick
+ }
+ autoResolve(s)
+}
+function traffic(s,dt,fx){
+ const {length,X,speed}=s.track
  s.time+=dt
+ for(let r of s.road)if(r.waiting&&canMerge(s,r))r.waiting=false
+ const forks=[]
  for(let r of [...s.road]){
+  if(r.waiting)continue
   let prev=r.d
-  r.age+=dt;r.d+=dt*390
+  r.age+=dt;r.d+=dt*speed
   let i=target(s,r.c)
   if(i>=0){
    const lower=s.cross&&i>=s.cols
-   if(lower&&prev<middleStart&&r.d>=middleStart)r.middle=true
-   let at=lower?middleStart+laneX(s,i)-51:topStart+laneX(s,i)-105
+   if(lower&&!r.middle&&prev<length/4&&r.d>=length/4)forks.push(r)
+   let at=(lower?X:length/2)+laneX(s,i)-210
    if(!!r.middle===lower&&prev<at&&r.d>=at){
     let a=s.lanes[i],c=r.c
     const pushed=a.length===s.K
@@ -196,10 +258,14 @@ function step(s,dt,fx=()=>{}){
     if(a.length===s.K&&a.every(t=>t.c===c))clear(s,i,fx)
    }
   }
-  if(r.middle&&r.d>=middleEnd){r.d=L-middleStart+r.d-middleEnd;r.middle=false}
-  if(r.d>=L+160)r.d-=L
+  if(r.middle&&r.d>=2*X){r.d=length*.75+r.d-2*X;r.middle=false}
+  if(r.d>=length)r.d-=length
  }
- autoResolve(s)
+ for(const r of forks){
+  const prev=r.d
+  r.middle=true;r.d-=length/4
+  if(!canMerge(s,r)){r.middle=false;r.d=prev}
+ }
 }
 function shuffle(s){
  let cars=s.q.flat().filter(u=>!special(u))
@@ -211,6 +277,6 @@ function shuffle(s){
 function stuck(s){
  return s.road.length>=s.limit&&s.road.every(r=>target(s,r.c)<0)
 }
-if(typeof module!=='undefined')module.exports={level,step,send,target,remaining,ids,levels,byId,hammer,stuck,group,shuffle}
+if(typeof module!=='undefined')module.exports={level,step,send,target,remaining,ids,levels,byId,hammer,stuck,group,shuffle,roadPosition}
 
 

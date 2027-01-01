@@ -55,9 +55,9 @@ function car(x,y,u,a,k,hidden=false){
  g.restore()
 }
 const gap=()=>Math.min(70,306/s.q.length),qx=i=>210+(i-(s.q.length-1)/2)*gap()
-const width=()=>Math.min(53,278/s.cols,Math.max(44,312/s.K)),height=()=>Math.min(46,width()*.94,(s.cross?115:292)/s.K)
+const width=()=>s.track.width,height=()=>s.track.height
 const rowH=()=>height()*s.K,span=()=>width()*s.cols
-const halfX=()=>span()/2+39,halfY=()=>rowH()*(s.cross?1:.5)+(s.cross?72:52)
+const halfX=()=>s.track.X,halfY=()=>s.track.Y
 const rowY=i=>s.cross?(i<s.cols?260-rowH():324):292-rowH()/2
 const center=i=>210+(i%s.cols-(s.cols-1)/2)*width()
 const roadY=()=>292+halfY()
@@ -145,18 +145,7 @@ function connector(x,y,X,Y,c1,c2){
  g.restore()
 }
 function roadDisplay(r){
- let [x,y,a]=roadPosition(r)
- function fit(v,max,half){let n=Math.abs(v);return Math.sign(v)*(n<=max-54?n*(half-54)/(max-54):n-max+half)}
- x=210+(r.middle?(x-210)*halfX()/159:fit(x-210,159,halfX()))
- y=292+fit(y-292,188,halfY())
- if(r.col!=null&&r.d<70){
-  let t=1-Math.min(r.age/.17,Math.max(0,(r.d+18)/88))
-  x+=(qx(r.col)-x)*t;y+=(565+extra-boardShift-y)*t;a=-(1-t)*PI/2
- }else if(r.exit!=null&&r.age<.18){
-  let p=r.age/.18
-  x=center(r.exit)*(1-p)+x*p;y=(rowY(r.exit)+(r.exitCell+.5)*height())*(1-p)+y*p;a=PI+p*PI/2*(r.middle?-1:1)
- }
- return [x,y,a]
+ return trafficPose(s,r,0,extra-boardShift)
 }
 function fx(type,i,c){
  effects.push({type,i,c,time:clock})
@@ -199,11 +188,13 @@ function draw(){
  g.restore()
  g.save();g.translate(0,extra)
  let coords=new Map(),visible=s.q.flat()
- const shift=s.q.map((_,i)=>s.road.reduce((v,r)=>r.col===i?Math.max(v,Math.min(1,(70-r.d)/75)):v,0))
+ const waiting=s.q.map((_,i)=>s.road.filter(r=>r.waiting&&r.col===i))
+ const shift=s.q.map((_,i)=>waiting[i].length+s.road.reduce((v,r)=>r.col===i&&!r.waiting?Math.max(v,1-r.age/.18):v,0))
  s.q.forEach((a,i)=>a.slice(0,3).forEach((u,j)=>coords.set(u.pos,[qx(i),565+54*(j+shift[i]),u])))
  g.save();g.beginPath();g.rect(0,525,420,202);g.clip()
  for(let i=0;i<s.q.length;i++){
   const x=qx(i)
+  waiting[i].slice(0,3).forEach((u,j)=>car(x,565+54*(j+shift[i]-waiting[i].length),u,0,Math.min((gap()-4)/50,.96)))
   s.q[i].slice(0,3).forEach((u,j)=>car(x,coords.get(u.pos)[1],u,0,Math.min((gap()-4)/50,j?.96:1.06),j>0&&u.h))
   if(s.q[i].length>3)label('+'+(s.q[i].length-3),x+gap()*.3,701,13,white,3)
  }
@@ -215,12 +206,13 @@ function draw(){
  g.restore();g.restore()
  g.save();g.translate(0,boardShift)
  for(let r of s.road){
+  if(r.waiting)continue
   const [x,y,a]=roadDisplay(r)
-  car(x,y,r,a,Math.min(1.02,width()/46,height()/44))
+  car(x,y,r,a,s.track.scale)
  }
- for(let r of s.road)if(r.link&&r.col!=null&&r.age<.16){
+ for(let r of s.road)if(r.link&&r.col!=null&&!r.waiting&&r.age<.16){
   const mate=s.road.find(t=>t.from===r.link&&t.col!=null)
-  if(mate){
+  if(mate&&!mate.waiting){
    let [x,y]=roadDisplay(r),[X,Y]=roadDisplay(mate)
    g.globalAlpha=1-r.age/.16;connector(x,y,X,Y,r.c,mate.c);g.globalAlpha=1
   }
