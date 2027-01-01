@@ -39,22 +39,27 @@ function button(x,y,w,t,h=208,size=20){
 // Palette observed in the supplied level 193 screenshot. Keep the catalog IDs for matching.
 const palette193={1:10,10:13,13:1,15:2,2:15}
 const paintId=c=>s.id===193?(palette193[c]??c):c
-function car(x,y,u,a,k,hidden=false){
+function car(x,y,u,a,k,hidden=false,rear=a===0?1:0){
  let c=hidden?0:paintId(u.c)
  g.save();g.translate(x,y);g.rotate(a);g.scale(k,k)
  box(-22,-20,46,50,14,'#10123077')
  if(hidden&&ready('hidden_car_back')){g.rotate(-a);sprite(a?'hidden_car_front':'hidden_car_back',-25,-27,50,54);sprite('questionmark',-6,-11,12,22);g.restore();return}
  if(u.lock&&ready('lock_0')){sprite('lock_0',-19,-21,38,42);g.restore();return}
- const sheet=a===0?'rear23':'cars23'
+ const sheet=rear===1?'rear23':'cars23'
  if(ready(sheet))g.drawImage(images[sheet],c%4*120,Math.floor(c/4)*128,120,128,-25,-27,50,54)
  else box(-22,-24,44,48,10,colors[c])
+ if(rear>0&&rear<1&&ready('rear23')){
+  g.save();g.globalAlpha*=rear
+  g.drawImage(images.rear23,c%4*120,Math.floor(c/4)*128,120,128,-25,-27,50,54)
+  g.restore()
+ }
  g.rotate(-a)
  if(u.ice)box(-23,-24,46,48,8,'#63daff99',white,2)
  let mark=hidden?'?':u.lock?'🔒':u.key?'🔑':u.hammer?'🔨':u.roller?'⚙':u.bonus?'+':u.group?'×'+u.group:u.ice||(marks?c:'')
  if(mark!=='')label(mark,0,0,hidden?28:19,white,3)
  g.restore()
 }
-const gap=()=>Math.min(70,306/s.q.length),qx=i=>210+(i-(s.q.length-1)/2)*gap()
+const gap=()=>Math.min(70,306/s.q.length),qx=i=>queueX(s,i)
 const width=()=>s.track.width,height=()=>s.track.height
 const rowH=()=>height()*s.K,span=()=>width()*s.cols
 const halfX=()=>s.track.X,halfY=()=>s.track.Y
@@ -123,10 +128,11 @@ function yard(){
   if(m.extra.length)label('+'+m.extra.length,cx,top+rowH()+9,12,white,3)
  }
 }
-function parkedY(i,j){
- const a=s.lanes[i],u=a[j],h=height()
+function parkedY(i,j,a=s.lanes[i]){
+ const u=a[j],h=height()
  let y=rowY(i)+(s.K-a.length+j+.5)*h
- if(j>0&&s.meta[i].pushAt!=null)y-=h*Math.max(0,1-(s.time-s.meta[i].pushAt)/.13)
+ // Keep the row in place until its last car has actually started to leave.
+ for(const r of s.road)if(r.exit===i&&r.age<.3)y-=h*(1-smooth(r.age/.3))
  if(u.entered==null)return y
  const start=s.cross&&i>=s.cols?292:292-halfY()
  return Math.min(y,start+Math.max(0,s.time-u.entered)*410)
@@ -147,23 +153,56 @@ function connector(x,y,X,Y,c1,c2){
 function roadDisplay(r){
  return trafficPose(s,r,0,extra-boardShift)
 }
-function fx(type,i,c){
- effects.push({type,i,c,time:clock})
- sound(type==='clear'?'lane-match':type==='hit'?'BoxBreak':'UnitToTilePlacementStartSound')
+function fx(type,i,c,cars){
+ if(type==='clear'){
+  const delay=.25,spread=Math.min(.32,.065*(cars.length-1))
+  effects.push({i,c,cars,time:s.time,delay,spread,end:s.time+delay+spread+.46})
+ }else sound(type==='hit'?'BoxBreak':'UnitToTilePlacementStartSound')
+}
+function parked(i,j,a,k){
+ const u=a[j],t=u.entered==null?1:smooth((s.time-u.entered)/.14)
+ car(center(i),parkedY(i,j,a),u,PI*(.5+t*.5),k,j>0&&(u.h||u.box))
+}
+function matchWave(e,k){
+ const age=s.time-e.time-e.delay,x=center(e.i),w=width(),h=height()
+ if(age>=0&&!e.played){sound('lane-match');e.played=true}
+ e.cars.forEach((u,j)=>{
+  const t=age-e.spread*j/Math.max(1,e.cars.length-1)
+  if(t<=0){parked(e.i,j,e.cars,k);return}
+  if(t>=.46)return
+  const y=parkedY(e.i,j,e.cars)
+  const pulse=Math.sin(PI*Math.min(1,t/.2)),fade=smooth((t-.105)/.265)
+  g.save()
+  g.globalAlpha=.68*Math.sin(PI*t/.46)
+  const radius=Math.min(w,h)*.72
+  const glow=g.createRadialGradient(x,y,0,x,y,radius)
+  glow.addColorStop(0,white);glow.addColorStop(.42,colors[paintId(e.c)])
+  glow.addColorStop(1,colors[paintId(e.c)]+'00')
+  g.fillStyle=glow;g.fillRect(x-radius,y-radius,2*radius,2*radius)
+  g.globalAlpha=1-fade
+  car(x,y-7*fade,u,PI,k*(1+.08*pulse-.75*fade))
+  const p=smooth((t-.06)/.4)
+  g.globalAlpha=Math.sin(PI*p)
+  for(let n=0;n<4;n++){
+   const angle=n*PI/2+.65+j*1.7,pitch=w*(.22+p*.46)
+   label('✦',x+Math.cos(angle)*pitch,y+Math.sin(angle)*pitch-10*p,(n%2?10:15)*(1-.45*p),n%2?'#ffe785':white)
+  }
+  g.restore()
+ })
 }
 function draw(){
  yard()
- let won=!remaining(s),blocked=stuck(s)
+ effects=effects.filter(e=>s.time<e.end)
+ let won=!remaining(s)&&!effects.length,blocked=stuck(s)&&!effects.length
  if(won&&!finished){finished=true;sound('Success-Complete')}
  if(!won)finished=false
  let h=height(),w=width(),k=Math.min(h/48,w/48,1.2)
- effects=effects.filter(e=>clock-e.time<.6)
  for(let i=0;i<s.N;i++){
   let x=center(i),a=s.lanes[i],m=s.meta[i],top=rowY(i),mid=top+rowH()/2
-  a.forEach((u,j)=>{
-   let y=parkedY(i,j),t=u.entered==null?1:Math.min(1,(s.time-u.entered)/.105)
-   car(x,y,u,PI*(.5+t*.5),k,j>0&&(u.h||u.box))
-  })
+  const wave=effects.find(e=>e.i===i)
+  g.save()
+  if(wave)g.globalAlpha=smooth(1-(wave.end-s.time)/.34)
+  a.forEach((u,j)=>parked(i,j,a,k))
   if(!available(s,i)){
    box(x-w/2+2,top+1,w-4,rowH()-2,9,m.ice?'#73dcffaa':'#252d4d',colors[m.lock]||white,2)
    if(m.lock){
@@ -176,25 +215,20 @@ function draw(){
     label(m.closed?'✕':m.ice?'❄'+m.ice:'×'+m.cover,x,mid,17,colors[m.color]||white,3)
    }
   }
+  g.restore()
   if(aim&&a.length&&available(s,i))box(x-w/2+1,top,w-2,rowH(),10,'#ffdc3c26','#ffe554',3)
  }
- for(let e of effects)if(e.type==='clear'){
-  let p=(clock-e.time)/.6,x=center(e.i)
-  g.globalAlpha=1-p
-  box(x-w/2+2,rowY(e.i),w-4,rowH(),12,colors[paintId(e.c)])
-  for(let b=0;b<25;b++)label('✦',x+Math.sin(b*13)*p*65,rowY(e.i)+10+b*rowH()/26-p*26,18,white)
-  g.globalAlpha=1
- }
+ for(let e of effects)matchWave(e,k)
  g.restore()
  g.save();g.translate(0,extra)
  let coords=new Map(),visible=s.q.flat()
  const waiting=s.q.map((_,i)=>s.road.filter(r=>r.waiting&&r.col===i))
- const shift=s.q.map((_,i)=>waiting[i].length+s.road.reduce((v,r)=>r.col===i&&!r.waiting?Math.max(v,1-r.age/.18):v,0))
+ const shift=s.q.map((_,i)=>waiting[i].length+s.road.reduce((v,r)=>r.col===i&&!r.waiting?Math.max(v,1-smooth((r.age-.07)/.29)):v,0))
  s.q.forEach((a,i)=>a.slice(0,3).forEach((u,j)=>coords.set(u.pos,[qx(i),565+54*(j+shift[i]),u])))
  g.save();g.beginPath();g.rect(0,525,420,202);g.clip()
  for(let i=0;i<s.q.length;i++){
   const x=qx(i)
-  waiting[i].slice(0,3).forEach((u,j)=>car(x,565+54*(j+shift[i]-waiting[i].length),u,0,Math.min((gap()-4)/50,.96)))
+  waiting[i].slice(0,3).forEach((u,j)=>car(x,565+54*(j+shift[i]-waiting[i].length),u,0,Math.min((gap()-4)/50,j?.96:1.06)))
   s.q[i].slice(0,3).forEach((u,j)=>car(x,coords.get(u.pos)[1],u,0,Math.min((gap()-4)/50,j?.96:1.06),j>0&&u.h))
   if(s.q[i].length>3)label('+'+(s.q[i].length-3),x+gap()*.3,701,13,white,3)
  }
@@ -206,9 +240,11 @@ function draw(){
  g.restore();g.restore()
  g.save();g.translate(0,boardShift)
  for(let r of s.road){
-  if(r.waiting)continue
+  if(r.waiting&&r.col!=null)continue
   const [x,y,a]=roadDisplay(r)
-  car(x,y,r,a,s.track.scale)
+  const queue=r.col!=null,t=smooth(r.age/r.duration)
+  const initial=queue?Math.min((gap()-4)/50,1.06):k
+  car(x,y,r,a,initial+(s.track.scale-initial)*t,false,queue?1-smooth((r.age-.04)/.2):0)
  }
  for(let r of s.road)if(r.link&&r.col!=null&&!r.waiting&&r.age<.16){
   const mate=s.road.find(t=>t.from===r.link&&t.col!=null)
@@ -266,6 +302,7 @@ function reset(id,v=0){
 }
 function undo(){if(historyList.length){s=JSON.parse(historyList.pop());effects=[]}aim=false}
 function tap(x,y){
+ if(effects.length&&(!remaining(s)||stuck(s)))return
  if(!muted&&music.paused)music.play().catch(()=>{})
  if(!remaining(s)||stuck(s)||menu){
   y-=extra/2
@@ -319,7 +356,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)music.pause
 let last=0
 function frame(now){
  let dt=Math.min(.05,(now-last)/1000)*(fast?2:1);last=now
- if(!menu&&!stuck(s)){clock+=dt;step(s,dt,fx)}
+ if(!menu&&(!stuck(s)||effects.length)){clock+=dt;step(s,dt,fx)}
  draw();requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)

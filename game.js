@@ -1,5 +1,5 @@
 'use strict'
-const GAME_VERSION='2.4'
+const GAME_VERSION='2.5'
 const levels=typeof catalog==='undefined'?require('./levels'):catalog
 const byId=new Map()
 for(const l of levels){
@@ -59,27 +59,52 @@ function roadPosition(s,r,travel=0){
  }
  return path(s.track,d)
 }
+const smooth=t=>t<=0?0:t>=1?1:t*t*(3-2*t)
+const queueX=(s,i)=>210+(i-(s.q.length-1)/2)*Math.min(70,306/s.q.length)
+// Reserve the position the car will reach at the end of the turn.
+function departure(s,r){
+ const {speed,length,Y}=s.track
+ const queue=r.col!=null
+ r.duration=queue?.31+Math.hypot(273-Y,queueX(s,r.col)-210)/430:.34
+ r.join=r.d+32
+ r.d=r.join-speed*r.duration
+ if(!r.middle)r.d=(r.d+length)%length
+ return r
+}
 function trafficPose(s,r,travel=0,offset=0){
  const {Y,speed,height}=s.track
- let [x,y,a]=roadPosition(s,r,travel)
  const age=r.age+travel/speed
- if(r.col!=null&&age<.2){
-  const t=1-age/.2
-  const x0=210+(r.col-(s.q.length-1)/2)*Math.min(70,306/s.q.length)
-  x+=(x0-x)*t**4;y+=(565+offset-y)*t;a=-(1-t)*PI/2
- }else if(r.exit!=null&&age<.18){
-  const p=age/.18
-  const bottom=s.cross?(r.exit<s.cols?260:324+s.K*height):292+s.K*height/2
-  x+=(laneX(s,r.exit)-x)*(1-p)
-  y+=(bottom-height/2-y)*(1-p)
-  a=PI+p*PI/2*(s.cross&&r.exit<s.cols?-1:1)
+ if(!(age<r.duration))return roadPosition(s,r,travel)
+ const queue=r.col!=null
+ const x0=queue?queueX(s,r.col):laneX(s,r.exit)
+ const bottom=s.cross?(r.exit<s.cols?260:324+s.K*height):292+s.K*height/2
+ const y0=queue?565+offset:bottom-height/2
+ const [x3,y3,a]=roadPosition(s,{middle:r.middle,d:r.join})
+ // Straighten before steering into the loop. End with the road's tangent and speed.
+ const turn=queue?.19:r.duration
+ const lead=r.duration-turn
+ if(age<lead){
+  const p=age/lead,dx=210-x0,dy=y3+40-y0
+  const v=Math.min(1.5,240*lead/-dy)
+  const y=y0+dy*p*p*(3-v+(v-2)*p)
+  const lateral=p**3*(10-15*p+6*p*p)
+  return [x0+dx*lateral,y,Math.atan2(dx*30*p*(1-p)**2,-dy*(6-2*v+3*(v-2)*p))]
  }
- return [x,y,a]
+ const u=(age-lead)/turn
+ const p=queue?u:u*(.45+.55*u),t=1-p
+ const x=queue?210:x0,y=queue?y3+40:y0
+ const y1=y+(queue?-Math.min(240,1.5*(y0-y)/lead)*turn/3:24)
+ const handle=speed*turn/(queue?3:4.65)
+ const x2=x3-Math.sin(a)*handle,y2=y3+Math.cos(a)*handle
+ const dx=2*t*p*(x2-x)+p*p*(x3-x2),dy=t*t*(y1-y)+2*t*p*(y2-y1)+p*p*(y3-y2)
+ return [x*t*t*(1+2*p)+3*t*p*p*x2+p**3*x3,y*t**3+3*t*t*p*y1+3*t*p*p*y2+p**3*y3,
+  !queue&&p===0?PI:Math.atan2(dx,-dy)]
 }
 function exitLane(s,i,r){
  r.exitCell=s.K-1
  r.exit=i;r.age=0;r.col=null;r.middle=s.cross&&i<s.cols;r.waiting=true
  r.d=r.middle?s.track.X+laneX(s,i)-210:(s.track.length+210-laneX(s,i))%s.track.length
+ departure(s,r)
 }
 // At equal speed, cars on one loop keep their separation indefinitely.
 // At a fork, check both the crossing and the gap at the far junction.
@@ -91,9 +116,10 @@ function canMerge(s,r){
   if(!r.middle&&!other.middle){
    const diff=Math.abs(other.d-r.d)
    if(Math.min(diff,length-diff)<gap)return false
-   if(Math.min(diff,length-diff)>260)continue
+   if(Math.min(diff,length-diff)>260&&r.age>=r.duration&&other.age>=other.duration)continue
   }
-  const until=Math.max(r.middle?2*X-r.d:0,other.middle?2*X-other.d:0)+gap
+  const until=Math.max(r.middle?2*X-r.d:0,other.middle?2*X-other.d:0,
+   (r.duration-r.age)*s.track.speed,(other.duration-other.age)*s.track.speed)+gap
   for(let t=0;t<=until;t+=4){
    const [x,y]=trafficPose(s,r,t),[u,v]=trafficPose(s,other,t)
    if((x-u)**2+(y-v)**2<(78*scale)**2)return false
@@ -180,7 +206,7 @@ function clear(s,i,fx){
  s.lanes[i]=m.extra.shift()||[]
  if(s.lanes[i].length)resolveGate(s,i)
  else if(m.obs.includes(1))m.closed=true
- s.done++;unlock(s,c);fx('clear',i,c)
+ s.done++;unlock(s,c);fx('clear',i,c,a)
 }
 function hammer(s,i,fx=()=>{}){
  if(!s.lanes[i]?.length||!available(s,i)||s.road.length>=s.limit||s.lanes[i].some(u=>u.box))return false
@@ -217,7 +243,7 @@ function send(s,i,fx=()=>{}){
    }else s.limit++
    continue
   }
-  s.road.push({c:u.c,d:0,col,age:0,waiting:true,from:u.pos,link:u.link})
+  s.road.push(departure(s,{c:u.c,d:0,col,age:0,waiting:true,from:u.pos,link:u.link}))
  }
  return true
 }
@@ -240,15 +266,13 @@ function traffic(s,dt,fx){
   let prev=r.d
   r.age+=dt;r.d+=dt*speed
   let i=target(s,r.c)
-  if(i>=0){
+  if(i>=0&&!(r.age<r.duration)){
    const lower=s.cross&&i>=s.cols
    if(lower&&!r.middle&&prev<length/4&&r.d>=length/4)forks.push(r)
    let at=(lower?X:length/2)+laneX(s,i)-210
    if(!!r.middle===lower&&prev<at&&r.d>=at){
     let a=s.lanes[i],c=r.c
-    const pushed=a.length===s.K
     a.unshift({c,entered:s.time})
-    if(pushed)s.meta[i].pushAt=s.time
     if(a.length>s.K){
      let out=a.pop()
      if(out.key)key(s)
