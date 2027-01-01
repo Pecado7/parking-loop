@@ -44,7 +44,7 @@ function car(x,y,u,a,k,hidden=false){
  else box(-22,-24,44,48,10,colors[c])
  g.rotate(-a)
  if(u.ice)box(-23,-24,46,48,8,'#63daff99',white,2)
- let mark=hidden?'?':u.lock?'🔒':u.key?'🔑':u.hammer?'🔨':u.roller?'⚙':u.bonus?'+':u.group?'×'+u.group:u.ice||((u.link||u.paired)?'⛓':marks?c:'')
+ let mark=hidden?'?':u.lock?'🔒':u.key?'🔑':u.hammer?'🔨':u.roller?'⚙':u.bonus?'+':u.group?'×'+u.group:u.ice||(marks?c:'')
  if(mark!=='')label(mark,0,0,hidden?28:19,white,3)
  g.restore()
 }
@@ -95,7 +95,7 @@ function draw(){
   let t=enter?Math.max(0,1-(clock-enter.time)/.16):0
   a.forEach((u,j)=>{
    let y=145+(j+.5)*h
-   car(x,j===0?y-(y-104)*t:y-h*t,u,PI*(1+t/2),k,j>0&&(u.h||u.box||m.obs.includes(2)))
+   car(x,j===0?y-(y-104)*t:y-h*t,u,j===0?PI*(1-t/2):PI,k,j>0&&(u.h||u.box||m.obs.includes(2)))
   })
   if(!available(s,i)){
    box(x-w/2+2,146,w-4,290,10,m.ice?'#73dcffaa':'#202338a6',m.lock?colors[m.lock]:white,2)
@@ -111,9 +111,17 @@ function draw(){
   for(let b=0;b<25;b++)label('✦',x+Math.sin(b*13)*p*65,155+b*11-p*26,18,white)
   g.globalAlpha=1
  }
+ let coords=new Map()
+ s.q.forEach((a,i)=>a.slice(0,3).forEach((u,j)=>coords.set(u.pos,[qx(i),565+54*j])))
+ for(let u of s.q.flat())if(coords.has(u.link)&&coords.has(u.pos)){
+  g.lineCap='round'
+  for(let [color,size] of [['#743f18',15],['#ffba18',11],['#ffeb77',4]]){
+   g.beginPath();g.moveTo(...coords.get(u.pos));g.lineTo(...coords.get(u.link));g.strokeStyle=color;g.lineWidth=size;g.stroke()
+  }
+ }
  for(let i=0;i<s.q.length;i++){
   let x=qx(i)
-  s.q[i].slice(0,3).forEach((u,j)=>car(x,565+54*j,u,0,Math.min((gap()-5)/50,j?.93:1.08),j>0&&u.h))
+  s.q[i].slice(0,3).forEach((u,j)=>car(x,565+54*j,u,0,Math.min((gap()-5)/50,j?.86:1.02),j>0&&u.h))
   if(s.q[i].length>3)label('+'+(s.q[i].length-3),x,705,14,white,3)
  }
  for(let r of s.road){

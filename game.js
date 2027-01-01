@@ -88,17 +88,20 @@ function hammer(s,i,fx=()=>{}){
 }
 function special(u){return u.lock||u.group||u.hammer||u.roller||u.bonus}
 function group(s,i){
- let a=[i],all=s.q.flat()
- for(let col of a){
-  let u=s.q[col]?.[0]
+ let a=[s.q[i]?.[0]],all=s.q.flat()
+ for(let u of a){
   if(!u||u.ice||u.lock)return []
   for(let v of all)if(v!==u&&(v.pos===u.link||v.link===u.pos)){
-   let j=s.q.findIndex(t=>t[0]===v)
-   if(j<0)return []
-   if(!a.includes(j))a.push(j)
+   if(!a.includes(v))a.push(v)
   }
  }
- return a
+ let cols=[]
+ for(let [col,q] of s.q.entries()){
+  let n=q.filter(v=>a.includes(v)).length
+  if(q.slice(0,n).some(v=>!a.includes(v)))return []
+  for(let j=0;j<n;j++)cols.push(col)
+ }
+ return cols.sort((x,y)=>(y===i)-(x===i))
 }
 function send(s,i,fx=()=>{}){
  let cols=group(s,i)
