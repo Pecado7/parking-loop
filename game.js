@@ -1,5 +1,5 @@
 'use strict'
-const GAME_VERSION='2.2'
+const GAME_VERSION='2.3'
 const levels=typeof catalog==='undefined'?require('./levels'):catalog
 const byId=new Map()
 for(const l of levels){
@@ -47,7 +47,7 @@ function roadPosition(r){
  return path(Math.max(0,r.d))
 }
 function exitLane(s,i,r){
- r.exitCell=Math.min(s.K-1,s.lanes[i].length)
+ r.exitCell=s.K-1
  r.exit=i;r.age=0;r.col=null;r.middle=s.cross&&i<s.cols
  r.d=r.middle?middleStart+laneX(s,i)-51:L+210-laneX(s,i)
 }
@@ -155,7 +155,9 @@ function group(s,i){
 }
 function send(s,i,fx=()=>{}){
  let cols=group(s,i)
- if(!cols.length||s.road.length+cols.filter(j=>!special(s.q[j][0])).length>s.limit)return false
+ const offsets=s.q.map(()=>0)
+ const batch=cols.map(j=>s.q[j][offsets[j]++])
+ if(!cols.length||s.road.length+batch.filter(u=>!special(u)).length>s.limit)return false
  for(let col of cols){
   let u=s.q[col].shift()
   if(special(u)){
@@ -166,7 +168,7 @@ function send(s,i,fx=()=>{}){
    continue
   }
   let d=Math.min(0,...s.road.map(r=>r.d<55?r.d-58:0))
-  s.road.push({c:u.c,d,col,age:0})
+  s.road.push({c:u.c,d,col,age:0,from:u.pos,link:u.link})
  }
  return true
 }
@@ -182,7 +184,9 @@ function step(s,dt,fx=()=>{}){
    let at=lower?middleStart+laneX(s,i)-51:topStart+laneX(s,i)-105
    if(!!r.middle===lower&&prev<at&&r.d>=at){
     let a=s.lanes[i],c=r.c
-    a.unshift({c})
+    const pushed=a.length===s.K
+    a.unshift({c,entered:s.time})
+    if(pushed)s.meta[i].pushAt=s.time
     if(a.length>s.K){
      let out=a.pop()
      if(out.key)key(s)
