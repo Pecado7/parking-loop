@@ -1,4 +1,5 @@
 'use strict'
+const GAME_VERSION='2.2'
 const levels=typeof catalog==='undefined'?require('./levels'):catalog
 const byId=new Map()
 for(const l of levels){

@@ -181,7 +181,8 @@ function draw(){
    button(210,510,292,'Вариант '+(s.variant+1)+' из '+byId.get(s.id).length,2,16)
   }
   if(blocked){button(210,424,230,'Отменить ход',2);button(210,492,230,'Заново',4)}
-  button(210,574,250,won?'Дальше':blocked?'+ Место':'Играть',3)
+  button(210,570,250,won?'Дальше':blocked?'+ Место':'Играть',3)
+  label('Версия '+GAME_VERSION,210,608,15,'#e1eeff')
  }
 }
 function reset(id,v=0){
@@ -192,7 +193,7 @@ function undo(){if(historyList.length){s=JSON.parse(historyList.pop());effects=[
 function tap(x,y){
  if(!muted&&music.paused)music.play().catch(()=>{})
  if(!remaining(s)||stuck(s)||menu){
-  if(Math.abs(y-574)<29&&Math.abs(x-210)<130){
+  if(Math.abs(y-570)<29&&Math.abs(x-210)<130){
    if(!remaining(s))reset(ids[(ids.indexOf(s.id)+1)%ids.length])
    else if(stuck(s))s.limit++
    menu=false
